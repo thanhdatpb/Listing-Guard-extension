@@ -72,3 +72,49 @@ describe('ListingGuardApiClient listing checks', () => {
     expect(fetchMock).toHaveBeenCalledTimes(1);
   });
 });
+
+it('sends product_type at the top level and reports the original index without a note', async () => {
+  const fetchMock = vi.fn<typeof fetch>().mockImplementation(async () => response({}));
+  const client = new ListingGuardApiClient(fetchMock);
+  await client.checkTrademark(settings, { marketplace: 'ETSY', listing: { title: 'Sample' }, product_type: 'mug' });
+  await client.reportTrademarkFinding(settings, 'check-id', 2);
+  expect(JSON.parse(String(fetchMock.mock.calls[0][1]?.body))).toEqual({
+    marketplace: 'ETSY', listing: { title: 'Sample' }, product_type: 'mug',
+  });
+  expect(fetchMock.mock.calls[1][0]).toBe('https://api.example.test/api/v1/feedback');
+  expect(JSON.parse(String(fetchMock.mock.calls[1][1]?.body))).toEqual({
+    checkId: 'check-id', findingIndex: 2, pack: 'trademark-risk', verdict: 'FALSE_POSITIVE',
+  });
+});
+
+it('shows Retry-After and does not silently retry an unknown product type', async () => {
+  const fetchMock = vi.fn<typeof fetch>()
+    .mockResolvedValueOnce(new Response(JSON.stringify({ code: 'rate-limited' }), {
+      status: 429, headers: { 'Retry-After': '17' },
+    }))
+    .mockResolvedValueOnce(response({ code: 'unknown-product-type' }, 400));
+  const client = new ListingGuardApiClient(fetchMock);
+  const request = { marketplace: 'ETSY' as const, listing: {}, product_type: 'mug' };
+  await expect(client.checkTrademark(settings, request)).rejects.toThrow('17 giây');
+  await expect(client.checkTrademark(settings, request)).rejects.toThrow('không nhận ra loại sản phẩm');
+  expect(fetchMock).toHaveBeenCalledTimes(2);
+});
+
+it('shares in-flight limits per marketplace and URL for one hour', async () => {
+  const now = vi.spyOn(Date, 'now').mockReturnValue(0);
+  try {
+    const fetchMock = vi.fn<typeof fetch>().mockImplementation(async () => response({ limits: [] }));
+    const client = new ListingGuardApiClient(fetchMock);
+    await Promise.all([client.getEtsyLimits(settings), client.getEtsyLimits(settings)]);
+    now.mockReturnValue(3_599_999);
+    await client.getEtsyLimits(settings);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    await client.getRulesetLimits(settings, 'AMAZON');
+    await client.getEtsyLimits({ ...settings, baseUrl: 'https://other.example.test' });
+    now.mockReturnValue(3_600_000);
+    await client.getEtsyLimits(settings);
+    expect(fetchMock).toHaveBeenCalledTimes(4);
+  } finally {
+    now.mockRestore();
+  }
+});

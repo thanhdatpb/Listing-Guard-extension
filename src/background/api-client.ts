@@ -1,4 +1,4 @@
-import type { ApiSettings, ConnectionResult, UsageResponse } from '../shared/api-types';
+import type { ApiSettings, ConnectionResult, UsageResponse, TrademarkFeedback, TrademarkCheckRequest, RulesetLimitsResult } from '../shared/api-types';
 
 export const API_REQUEST_TIMEOUT_MS = 10_000;
 
@@ -22,6 +22,17 @@ interface ProblemResponse {
 }
 
 const problemMessages: Record<string, string> = {
+  'invalid-request': 'Dữ liệu gửi đi không hợp lệ.',
+  'invalid-feedback': 'Không lưu được phản hồi.',
+  'finding-not-found': 'Không tìm thấy cảnh báo hoặc kết quả đã hết hạn.',
+  'check-not-found': 'Không tìm thấy lượt kiểm tra.',
+  'unknown-marketplace': 'API không nhận ra sàn đã chọn.',
+  'unknown-product-type': 'API không nhận ra loại sản phẩm đã chọn.',
+  'ruleset-not-found': 'Chưa có bộ quy tắc cho sàn này.',
+  'method-not-allowed': 'API không hỗ trợ phương thức yêu cầu.',
+  'payload-too-large': 'Nội dung gửi đi quá lớn.',
+  'unsupported-media-type': 'API không hỗ trợ định dạng dữ liệu gửi đi.',
+  'marketplace-not-yet-supported': 'API chưa hỗ trợ sàn này.',
   'unauthorized': 'API key không hợp lệ hoặc đã bị thu hồi.',
   'rate-limited': 'API đang giới hạn lượt gọi. Vui lòng thử lại sau.',
   'quota-exceeded': 'Hạn mức tháng đã dùng hết. Không tự thử lại.',
@@ -80,9 +91,17 @@ async function requestJson<T>(
         // Do not expose response bodies, which are not part of the stable error contract.
       }
 
-      const code = typeof problem.code === 'string' ? problem.code : 'unknown';
-      const requestId = safeRequestId(problem.requestId);
-      const message = problemMessages[code] ?? 'Không thể kết nối với Listing Guard API.';
+      const code = typeof problem?.code === 'string' && Object.hasOwn(problemMessages, problem.code)
+        ? problem.code : 'unknown';
+      const requestId = safeRequestId(problem?.requestId);
+      let message = problemMessages[code] ?? 'Không thể kết nối với Listing Guard API.';
+      const retryAfter = response.headers.get('Retry-After')?.trim();
+      if (response.status === 429 && code === 'rate-limited' && retryAfter) {
+        const seconds = /^\d+$/u.test(retryAfter)
+          ? Number(retryAfter)
+          : Math.max(0, Math.ceil((Date.parse(retryAfter) - Date.now()) / 1000));
+        if (Number.isFinite(seconds)) message = `API đang giới hạn lượt gọi. Hãy chờ ${seconds} giây.`;
+      }
       throw new ApiClientError(message, requestId, code, response.status);
     }
 
@@ -101,6 +120,8 @@ async function requestJson<T>(
 }
 
 export class ListingGuardApiClient {
+  private readonly limits = new Map<string, { expires: number; result: Promise<RulesetLimitsResult> }>();
+
   constructor(private readonly fetchImpl: typeof fetch = fetch) {}
 
   private headers(settings: ApiSettings): Record<string, string> {
@@ -155,7 +176,7 @@ export class ListingGuardApiClient {
 
   async checkTrademark(
     settings: ApiSettings,
-    request: import('../shared/api-types').ListingCheckRequest,
+    request: TrademarkCheckRequest,
   ): Promise<import('../shared/api-types').TrademarkCheckResult> {
     return requestJson(
       this.fetchImpl,
@@ -166,15 +187,34 @@ export class ListingGuardApiClient {
     );
   }
 
+  async reportTrademarkFinding(settings: ApiSettings, checkId: string, findingIndex: number): Promise<void> {
+    const body: TrademarkFeedback = { checkId, findingIndex, pack: 'trademark-risk', verdict: 'FALSE_POSITIVE' };
+    await requestJson(this.fetchImpl, `${safeBaseUrl(settings.baseUrl)}/api/v1/feedback`, this.headers(settings), 'POST', body);
+  }
+
   async getRulesetLimits(
     settings: ApiSettings,
     marketplace: import('../shared/tsv-mapping').Marketplace,
-  ): Promise<import('../shared/api-types').RulesetLimitsResult> {
-    return requestJson(
-      this.fetchImpl,
-      `${safeBaseUrl(settings.baseUrl)}/api/v1/rulesets/${marketplace}/limits`,
-      this.headers(settings),
-    );
+  ): Promise<RulesetLimitsResult> {
+    const url = `${safeBaseUrl(settings.baseUrl)}/api/v1/rulesets/${marketplace}/limits`;
+    const now = Date.now();
+    for (const [key, entry] of this.limits) {
+      if (entry.expires <= now) this.limits.delete(key);
+    }
+    const cached = this.limits.get(url);
+    if (cached) return cached.result;
+
+    const result = requestJson<RulesetLimitsResult>(this.fetchImpl, url, this.headers(settings));
+    const entry = { expires: Infinity, result };
+    this.limits.set(url, entry);
+    try {
+      const limits = await result;
+      entry.expires = Date.now() + 60 * 60 * 1000;
+      return limits;
+    } catch (error) {
+      this.limits.delete(url);
+      throw error;
+    }
   }
 
   async getEtsyLimits(settings: ApiSettings): Promise<import('../shared/api-types').RulesetLimitsResult> {

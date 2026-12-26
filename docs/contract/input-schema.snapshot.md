@@ -2,7 +2,9 @@
 
 The listing formats that `POST /api/v1/checks` accepts for each marketplace. This page is a public contract: a
 client can build against it and expect it to stay true. Mapping a client's own listing format to these formats is
-the client's job and happens on the client's side; Listing Guard has no code or data for any single client.
+the client's job and happens on the client's side; Listing Guard has no code or data for any single client. Its
+machine-readable form is the JSON Schema [`docs/api/input-schema.json`](api/input-schema.json), written from this page and
+attached to every release with `openapi.json` ([ADR-022](adr/ADR-022-api-contract-and-compatibility.md)).
 
 The request is always the same envelope; only the object under `listing` depends on the marketplace:
 
@@ -28,7 +30,8 @@ unit each is counted in, are read from `GET /api/v1/rulesets/{marketplace}/limit
 - **A missing or unreadable field is "absent", not an error.** The request still succeeds; whether an absent field
   is a problem is decided by the rules, which report it as a finding on that field.
 - **Additive changes only.** Inside `/api/v1`, new fields are optional and existing fields keep their meaning.
-  Removing a field, or reading an existing field differently, is a breaking change and gets a new API version.
+  Removing a field, or reading an existing field differently, is a breaking change and gets a new API version
+  ([ADR-022](adr/ADR-022-api-contract-and-compatibility.md); the build compares `input-schema.json` with the latest release).
 
 ## Prices
 
@@ -315,11 +318,128 @@ An order with a name and a number:
 }
 ```
 
+## Image checks
+
+The request of `POST /api/v1/image-checks` (pack `image-checks`, [ADR-008](adr/ADR-008-image-compliance-checker.md)): the
+images of one listing. It is **not** the `{"marketplace": ..., "listing": {...}}` envelope and it is **not JSON**: it is
+`multipart/form-data`, because an image is binary. Images are only ever sent as parts of the request; the service never
+fetches an image from a URL and never reads one from a path. The input of `/checks` is not changed, and an image is never
+part of a listing.
+
+The request has two kinds of part:
+
+| Part | Content type | Notes |
+|---|---|---|
+| `metadata` | a plain form field, or `application/json` | One JSON object, described below. Required. |
+| `images` | the image file (any content type) | One part per image, **in the same order** as `metadata.images`. JPEG or PNG; the format is read from the bytes, never from the file name or the content type. The file name is ignored and never stored. At least one, at most the deployment's limit (20 by default; more is `400 too-many-images`). One image larger than the deployment's file limit (10 MB by default) or a request larger than its request limit (60 MB) is `413 payload-too-large`. |
+
+The `metadata` object is read strictly: an unknown member, a missing `role` or a value that is not one of the declared names is
+a `400 invalid-request`, never a guess.
+
+| Field | Type | Notes |
+|---|---|---|
+| `marketplace` | string | `ETSY` or `AMAZON`, case-insensitive. Required. |
+| `profile` | string | Optional. A profile declared in the marketplace's image ruleset; absent means the deployment's default profile (`default`). A name the ruleset does not declare is `400 unknown-image-profile`, never replaced by the default. |
+| `images` | array of objects | Required, one entry per `images` part, in the same order; a different number is a `400`. |
+
+Each entry of `images` has these fields:
+
+| Field | Type | Notes |
+|---|---|---|
+| `role` | string | `MAIN` or `ADDITIONAL`. Required: the checker does not guess which image is the main one. |
+| `source` | string | Optional: `SELLER`, `CUSTOMER_CONTENT` or `UNKNOWN`; absent means `UNKNOWN`. It is only your declaration about where the image came from; nothing can verify it. A `CUSTOMER_CONTENT` image gets a warning to check it by hand for third-party logos or marks. |
+| `containsAiPerson` | boolean | Optional: whether the image shows an AI-generated person, as you declare it; absent means not declared. For `AMAZON` the answer of the image carries `aiDisclosure` (ruleset `amazon-2026-12e`, source unverified). Nothing is judged from pixels. |
+
+The role, the source, a `containsAiPerson` statement, the profile, the marketplace and the bytes of every image, in order, make up the cache identity: changing
+any of them is a new check, while an omitted `source` and an explicit `UNKNOWN` are the same input.
+
+The thresholds (sizes, aspect ratio, number of images, background, occupancy, sharpness) are in the versioned rulesets
+`etsy-image-2026-11` and `amazon-image-2026-11` and are not repeated here. **Today they have none**: every marketplace
+threshold is empty until the maintainer has reviewed the official pages, so a check against them is `INCOMPLETE` and says which
+checks could not run (see the [integration guide](integration-guide.md#image-checks)).
+
+The `metadata` of two images, the first the main one:
+
+```json image-metadata
+{
+  "marketplace": "AMAZON",
+  "profile": "default",
+  "images": [
+    {"role": "MAIN", "source": "SELLER"},
+    {"role": "ADDITIONAL"}
+  ]
+}
+```
+
+## Trademark checks
+
+`POST /api/v1/trademark-checks` takes the same `marketplace` and `listing` as `POST /api/v1/checks` (the listing in the
+standard input of the marketplace above, normalized the same way) and one more optional field next to them, not inside
+`listing`:
+
+| Field | Type | Notes |
+|---|---|---|
+| `product_type` | string | Optional. What kind of product the listing sells: a key the active trademark ruleset declares under `product_classes.types` (`trademark-risk-2026-11b`: `apparel`, `mug`, `poster`, `sticker`, `phone_case`, `jewelry`, `bag`, `furniture_decor`, `fabric`, `toy`), written exactly, at most 64 characters, stripped of surrounding whitespace; blank means none. A key the ruleset does not declare is `400 unknown-product-type` (with `known`), never ignored. It is **not** the Amazon `product_type` of the listing, which stays the category. It is part of the identity of the input (hash `listing-guard/trademark-input/v2`) and of the cache, and is never scanned. `POST /api/v1/checks` ignores it. |
+
+With a product type, a catalog mark whose Nice classes do not include one of the product type's is reported one level lower
+and the finding says so. See [the integration guide](integration-guide.md#trademark-checks).
+
+## Listing edit comparison
+
+`POST /api/v1/listing-edits` checks an existing marketplace listing before and after a proposed edit. `before` and `after`
+use the same marketplace-specific listing object described above. Variation families are optional and use the same `parent`,
+`variation_properties` and `children` fields as [Variation checks](#variation-checks). Each side is checked for variations only
+when it has a parent or child.
+
+| Field | Type | Notes |
+|---|---|---|
+| `marketplace` | string | `ETSY` or `AMAZON`, case-insensitive. |
+| `before` | object | The marketplace listing before the edit. |
+| `after` | object | The marketplace listing after the edit. |
+| `before_variations` | object | Optional variation family before the edit. |
+| `after_variations` | object | Optional variation family after the edit. |
+
+```json listing-edit-example
+{"marketplace":"ETSY","before":{"title":"Soft cotton shirt","tags":["cotton","shirt"]},"after":{"title":"Soft cotton shirt - team edition","tags":["cotton","shirt","team edition"]}}
+```
+
+The response groups findings as `newFindings`, `modifiedFindings` (including findings resolved by the edit) and
+`remainingFindings`, and lists the changed field paths. Each feedback target points to the stored finding used by the existing
+feedback flow. The listing itself is not added to history or stored by this endpoint; its pack checks retain their existing hashes,
+bounded evidence and retention behavior.
+
+## Phrase screening
+
+`POST /api/v1/phrase-screenings` checks seller-supplied keywords or print text in a single batch. See the
+[phrase screening guide](phrase-screening.md) for coverage, quotas and evidence.
+
+| Field | Type | Notes |
+|---|---|---|
+| `phrases` | array | 1 to 2,000 phrase objects, or fewer if the deployment sets a lower limit. |
+| `marketplace` | string | Optional. Defaults to ETSY. |
+| `product_type` | string | Optional. A key the active trademark ruleset declares. |
+
+| Field | Type | Notes |
+|---|---|---|
+| `text` | string | Empty values and values over 200 Unicode code points are counted and skipped. |
+| `searchVolume` | integer | Optional nonnegative search volume. |
+
+```json phrase-screening-example
+{"marketplace":"ETSY","phrases":[{"text":"woven storage pouch","searchVolume":22},{"text":"linen tumbler"}]}
+```
+
 ## Checked by a test
 
 The two listing examples above are read out of this file by a test and run through the normalizers (the Amazon example
 includes the `customization` block, and every field of the tables of [Amazon customization](#amazon-customization) is held to
-it), and so are the two variation examples (through the variation normalizer and the rules) and the personalization example
-(through its normalizer and rules), so this page cannot drift from the code without the build failing. The machine-readable
+it), and so are the two variation examples (through the variation normalizer and the rules), the personalization example
+(through its normalizer and rules) and the image `metadata` example (through its strict reader, with its field tables held to
+the reader's members), so this page cannot drift from the code without the build failing. The machine-readable
 description of the request and response is
 [`docs/api/openapi.json`](api/openapi.json); how to call the API is in the [integration guide](integration-guide.md).
+
+[`docs/api/input-schema.json`](api/input-schema.json) is the JSON Schema form of this page. A test in `contract-tools`
+(`InputSchemaDocumentTest`) holds every field table above to its definition there (same fields, the type each table gives) and
+validates every JSON example above against it, so the schema cannot drift from this page either. It describes the documented
+types; the API is more lenient (a number is read as text, `null` counts as absent, unknown members are ignored except in the
+image `metadata`).

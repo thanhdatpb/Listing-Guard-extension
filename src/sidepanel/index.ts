@@ -1,10 +1,8 @@
 import type {
   ExtensionMessage,
   ExtensionMessageResponse,
-  ListingCheckRequest,
-  LimitView,
-  RulesCheckResult,
-  TrademarkCheckResult,
+  TrademarkCheckRequest,
+  CheckBundleResult,
 } from '../shared/api-types';
 import type { MarketplaceContentResponse } from '../content/bridge';
 import { findingTarget, renderCheckResults } from './check-view';
@@ -16,14 +14,10 @@ import { createCustomizationForm } from './customization-form';
 import { createCodeField, readCodeField, writeCodeField } from './etsy-fields';
 import { DEFAULT_WHEN_MADE, DEFAULT_WHO_MADE, WHEN_MADE_CODES, WHO_MADE_CODES } from '../shared/etsy-codes';
 
-interface CheckBundle {
-  rules: RulesCheckResult;
-  limits: LimitView[];
-  limitsMessage?: string;
-  trademark: TrademarkCheckResult | null;
-  trademarkState: 'complete' | 'not-configured' | 'unavailable';
-  trademarkMessage?: string;
-}
+import { configureProductSelect } from './product-select';
+
+const productSelect = document.querySelector<HTMLSelectElement>('#trademark-product');
+const productReady = productSelect ? configureProductSelect(productSelect) : Promise.resolve();
 
 const checkButton = document.querySelector<HTMLButtonElement>('#check-button');
 const status = document.querySelector<HTMLElement>('#status');
@@ -74,15 +68,20 @@ async function submitCheck(
 ): Promise<void> {
   if (!status || !results) return;
   results.replaceChildren();
-  status.textContent = 'Đang kiểm tra rules, nhãn hiệu và giới hạn API…';
+  status.textContent = 'Đang kiểm tra quy tắc và nhãn hiệu…';
   try {
-    const request: ListingCheckRequest = { marketplace, listing };
-    const bundle = await sendMessage<CheckBundle>({ type: 'CHECK_LISTING', request, limits: true });
-    renderCheckResults(results, bundle.rules, bundle.trademark, bundle.trademarkState, listing, bundle.limits, fieldSnapshots, manualMode);
-    status.textContent = [bundle.limitsMessage, bundle.trademarkMessage].filter(Boolean).join(' ')
-      || `Đã hoàn tất. ${bundle.rules.findings.length} finding từ rules.`;
+    await productReady;
+    const productType = productSelect?.value;
+    const request: TrademarkCheckRequest = { marketplace, listing, ...(productType ? { product_type: productType } : {}) };
+    const bundle = await sendMessage<CheckBundleResult>({ type: 'CHECK_LISTING', request, limits: true });
+    renderCheckResults(results, bundle.rules, bundle.trademark, bundle.trademarkState, listing, bundle.limits, fieldSnapshots, manualMode, bundle);
+    status.textContent = bundle.limitsMessage ?? 'Đã hoàn tất lượt kiểm tra.';
   } catch (error) {
-    status.textContent = error instanceof Error ? error.message : 'Không thể kiểm tra listing.';
+    const message = error instanceof Error ? error.message : 'Không thể kiểm tra listing.';
+    if (activeMode !== (manualMode ? 'manual' : 'adapter')) return;
+    renderCheckResults(results, null, null, 'unavailable', listing, [], {}, manualMode,
+      { rulesMessage: message, trademarkMessage: message });
+    status.textContent = '';
   }
 }
 
@@ -106,6 +105,19 @@ async function handleResultClick(event: Event, tabId: number | undefined, manual
   if (!(event.target instanceof HTMLElement)) return;
   const button = event.target.closest<HTMLButtonElement>('button');
   if (!button) return;
+  if (button.dataset.action === 'trademark-feedback') {
+    const checkId = button.dataset.checkId;
+    if (!checkId) return;
+    button.disabled = true;
+    try {
+      await sendMessage({ type: 'TRADEMARK_FEEDBACK', checkId, findingIndex: Number(button.dataset.findingIndex) });
+      button.textContent = 'Đã báo nhầm';
+    } catch (error) {
+      if (status && button.isConnected) status.textContent = error instanceof Error ? error.message : 'Không gửi được phản hồi.';
+      button.disabled = false;
+    }
+    return;
+  }
   if (button.dataset.action === 'copy-suggestion') {
     const value = button.dataset.proposedValue;
     if (value === undefined) return;
@@ -168,7 +180,7 @@ function renderManualFields(marketplace: Marketplace): void {
   const fieldSpecs: FieldSpec[] = marketplace === 'ETSY'
     ? [
         { field: 'title', label: 'Tiêu đề', multiline: false },
-        { field: 'tags', label: 'Tags (phân tách bằng dấu phẩy)', multiline: true },
+        { field: 'tags', label: 'Thẻ (phân tách bằng dấu phẩy)', multiline: true },
         { field: 'description', label: 'Mô tả', multiline: true },
         { field: 'category', label: 'Danh mục (tên hoặc taxonomy_id)', multiline: false },
         { field: 'who_made', label: 'Ai làm ra (who_made)', multiline: false, codes: WHO_MADE_CODES, defaultCode: DEFAULT_WHO_MADE },
@@ -179,10 +191,10 @@ function renderManualFields(marketplace: Marketplace): void {
     : [
         { field: 'title', label: 'Tiêu đề', multiline: false },
         { field: 'brand', label: 'Thương hiệu', multiline: false },
-        { field: 'bullet_points', label: 'Bullet points (mỗi dòng một bullet)', multiline: true },
+        { field: 'bullet_points', label: 'Điểm nổi bật (mỗi dòng một mục)', multiline: true },
         { field: 'description', label: 'Mô tả', multiline: true },
-        { field: 'search_terms', label: 'Search terms', multiline: false },
-        { field: 'product_type', label: 'Product type', multiline: false },
+        { field: 'search_terms', label: 'Từ khóa tìm kiếm', multiline: false },
+        { field: 'product_type', label: 'Mã loại sản phẩm Amazon', multiline: false },
       ];
   manualFields.replaceChildren();
   for (const spec of fieldSpecs) {
@@ -265,7 +277,7 @@ async function parsePastedTsv(): Promise<void> {
     const mapping = settings.tsvColumnMapping ?? DEFAULT_TSV_COLUMN_MAPPING;
     const listing = mapTsvRow(row, marketplace, mapping);
     setManualFields(listing, mapping[marketplace]);
-    status.textContent = 'Đã điền các trường từ hàng TSV. Kiểm tra nội dung rồi bấm Check listing nhập tay.';
+    status.textContent = 'Đã điền các trường từ hàng TSV. Kiểm tra nội dung rồi bấm Kiểm tra listing nhập tay.';
   } catch (error) {
     status.textContent = error instanceof Error ? error.message : 'Không thể đọc hàng TSV.';
   }

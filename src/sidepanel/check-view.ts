@@ -36,14 +36,44 @@ function snapshotValue(
   return listing.personalization?.questions[index]?.question_text ?? '';
 }
 
-export type FindingGroup = 'ERROR' | 'WARNING' | 'INFO';
+export type FindingGroup = 'ERROR' | 'WARNING' | 'INFO' | 'UNKNOWN';
 
 export function groupFindings(findings: readonly CheckFinding[]): Record<FindingGroup, CheckFinding[]> {
-  return {
-    ERROR: findings.filter((finding) => finding.severity === 'ERROR'),
-    WARNING: findings.filter((finding) => finding.severity === 'WARNING'),
-    INFO: findings.filter((finding) => finding.severity === 'INFO'),
-  };
+  const groups: Record<FindingGroup, CheckFinding[]> = { ERROR: [], WARNING: [], INFO: [], UNKNOWN: [] };
+  for (const finding of findings) {
+    const severity = finding.severity;
+    groups[severity === 'ERROR' || severity === 'WARNING' || severity === 'INFO' ? severity : 'UNKNOWN'].push(finding);
+  }
+  return groups;
+}
+
+const levels: Record<string, string> = {
+  HIGH: 'Cần sửa ngay', ERROR: 'Cần sửa ngay', MEDIUM: 'Nên xem', WARNING: 'Nên xem',
+  LOW: 'Thông tin tham khảo', INFO: 'Thông tin tham khảo',
+};
+const levelLabel = (value: string): string => Object.hasOwn(levels, value) ? levels[value] : 'Chưa rõ';
+
+const fields: Record<string, string> = {
+  title: 'Tiêu đề', description: 'Mô tả', tags: 'Thẻ', price: 'Giá', quantity: 'Số lượng',
+  brand: 'Thương hiệu', search_terms: 'Từ khóa tìm kiếm', bullet_points: 'Điểm nổi bật',
+  personalization: 'Cá nhân hóa', category: 'Danh mục', who_made: 'Người làm', when_made: 'Thời điểm làm',
+  product_type: 'Loại sản phẩm', shop_name: 'Tên cửa hàng', customization: 'Tùy biến',
+  materials: 'Chất liệu', images: 'Hình ảnh', item_highlights: 'Điểm nổi bật của sản phẩm', taxonomy_path: 'Đường dẫn danh mục',
+};
+
+function fieldLabel(path: string): string {
+  const [base] = path.split(/[.[]/u);
+  const index = /\[(\d+)\]/u.exec(path);
+  const label = Object.hasOwn(fields, base) ? fields[base] : 'Trường chưa rõ';
+  return index ? `${label} ${Number(index[1]) + 1}` : label;
+}
+
+function disclosure(title: string): HTMLDetailsElement {
+  const details = document.createElement('details');
+  const summary = document.createElement('summary');
+  summary.textContent = title;
+  details.append(summary);
+  return details;
 }
 
 function countFor(value: string, unit: string): number | null {
@@ -102,21 +132,117 @@ export function buildLimitCounters(listing: MarketplaceListingInput, limits: rea
 
 export function renderCheckResults(
   root: HTMLElement,
-  rules: RulesCheckResult,
+  rules: RulesCheckResult | null,
   trademark: TrademarkCheckResult | null,
   trademarkState: 'complete' | 'not-configured' | 'unavailable',
   listing: MarketplaceListingInput,
   limits: readonly LimitView[],
   fieldSnapshots: Readonly<Record<string, string>> = {},
   manualMode = false,
+  messages: { rulesMessage?: string; trademarkMessage?: string; trademarkOnly?: boolean } = {},
 ): void {
   root.replaceChildren();
-  const groups = groupFindings(rules.findings);
-  for (const severity of ['ERROR', 'WARNING', 'INFO'] as const) {
+  const groups = groupFindings(rules?.findings ?? []);
+  const trademarks = trademark?.findings ?? [];
+  const count = (risk: string) => trademarks.filter((finding) => finding.risk === risk).length;
+  const urgent = groups.ERROR.length + count('HIGH');
+  const review = groups.WARNING.length + count('MEDIUM');
+  const info = groups.INFO.length + count('LOW');
+  const trademarkReason = trademarkState === 'not-configured' || trademark?.catalogStatus === 'NOT_CONFIGURED'
+    ? 'Danh mục nhãn hiệu chưa cấu hình.'
+    : !trademark
+      ? messages.trademarkMessage ?? 'Không nhận được kết quả nhãn hiệu.'
+      : trademark.completeness === 'INCOMPLETE'
+        ? 'Một số quy tắc nhãn hiệu chưa chạy xong.'
+        : trademark.completeness !== 'COMPLETE' || trademark.catalogStatus !== 'SERVED'
+          || levelLabel(trademark.riskLevel) === 'Chưa rõ'
+          || trademarks.some((finding) => levelLabel(finding.risk) === 'Chưa rõ')
+          ? 'Có kết quả nhãn hiệu chưa rõ.'
+          : '';
+  const rulesReason = messages.trademarkOnly ? '' : !rules
+    ? messages.rulesMessage ?? 'Không nhận được kết quả quy tắc.'
+    : rules.status !== 'COMPLETED' || groups.UNKNOWN.length
+      ? 'Có kết quả quy tắc chưa hoàn tất hoặc chưa rõ.'
+      : '';
+  const reasons = [trademarkReason, rulesReason].filter(Boolean).filter((reason, index, all) => all.indexOf(reason) === index).join(' ');
+  const summary = document.createElement('p');
+  const overall = reasons ? 'Chưa kiểm đủ' : urgent || trademark?.riskLevel === 'HIGH' ? 'Cần sửa ngay'
+    : review || trademark?.riskLevel === 'MEDIUM' ? 'Nên xem' : 'Ổn';
+  summary.textContent = `${overall} · ${urgent} cần sửa · ${review} nên xem · ${info} tham khảo`;
+  root.append(summary);
+  if (reasons) {
+    const reason = document.createElement('p');
+    reason.textContent = reasons;
+    root.append(reason);
+  }
+
+  const trademarkSection = document.createElement('section');
+  trademarkSection.className = 'trademark-section';
+  const paired = document.createElement('div');
+  paired.className = 'paired-status';
+  const risk = document.createElement('strong');
+  risk.textContent = `Nhãn hiệu · ${trademarkReason ? 'Chưa kiểm đủ' : trademark?.riskLevel === 'LOW' ? 'Ổn' : levelLabel(trademark?.riskLevel ?? '')}`;
+  paired.append(risk);
+  if (rules?.readiness) {
+    const readiness = document.createElement('strong');
+    readiness.textContent = `Mức sẵn sàng · ${rules.readiness.score === null ? 'Chưa rõ' : `${rules.readiness.score}/100`}`;
+    paired.append(readiness);
+  }
+  trademarkSection.append(paired);
+  const disclaimer = document.createElement('p');
+  disclaimer.textContent = trademark?.disclaimer
+    || 'Kết quả chỉ là cảnh báo tham khảo, không phải kết luận pháp lý về việc một nội dung có vi phạm nhãn hiệu hay không.';
+  trademarkSection.append(disclaimer);
+  root.append(trademarkSection);
+
+  const reference = disclosure(`Thông tin tham khảo (${info})`);
+  const visibleMarks = new Map<string, HTMLElement>();
+  const referenceMarks = new Map<string, HTMLElement>();
+  for (const [index, finding] of trademarks.entries()) {
+    const hidden = finding.risk === 'LOW';
+    const mark = finding.mark || 'Cảnh báo theo ngữ cảnh';
+    const marks = hidden ? referenceMarks : visibleMarks;
+    let group = marks.get(mark);
+    if (!group) {
+      group = document.createElement('section');
+      const heading = document.createElement('h3');
+      heading.textContent = mark;
+      group.append(heading);
+      (hidden ? reference : trademarkSection).append(group);
+      marks.set(mark, group);
+    }
+    const row = document.createElement('p');
+    row.className = 'finding';
+    row.textContent = [levelLabel(finding.risk), fieldLabel(finding.field), finding.snippet,
+      finding.message, finding.suggestion].filter(Boolean).join(' · ');
+    for (const source of finding.sourceLinks ?? []) {
+      let url: URL;
+      try { url = new URL(source.url); } catch { continue; }
+      if (url.protocol !== 'https:') continue;
+      const link = document.createElement('a');
+      link.href = url.href;
+      link.target = '_blank';
+      link.rel = 'noopener';
+      link.textContent = source.label || 'Xem nguồn';
+      row.append(' ', link);
+    }
+    if (trademark?.checkId) {
+      const button = document.createElement('button');
+      button.type = 'button';
+      button.textContent = 'Báo nhầm';
+      button.dataset.action = 'trademark-feedback';
+      button.dataset.checkId = trademark.checkId;
+      button.dataset.findingIndex = String(index);
+      row.append(' ', button);
+    }
+    group.append(row);
+  }
+
+  for (const severity of ['ERROR', 'WARNING', 'UNKNOWN', 'INFO'] as const) {
     if (groups[severity].length === 0) continue;
     const section = document.createElement('section');
     const heading = document.createElement('h2');
-    heading.textContent = severity;
+    heading.textContent = `Quy tắc · ${levelLabel(severity)}`;
     section.append(heading);
     for (const finding of groups[severity]) {
       const row = document.createElement('div');
@@ -125,14 +251,14 @@ export function renderCheckResults(
       if (manualMode) {
         const message = document.createElement('p');
         message.className = 'finding';
-        message.textContent = finding.message;
+        message.textContent = `${fieldLabel(finding.field)} · ${finding.message}`;
         row.append(message);
       } else {
         const locateButton = document.createElement('button');
         locateButton.type = 'button';
         locateButton.className = 'finding';
         locateButton.dataset.field = finding.field;
-        locateButton.textContent = finding.message;
+        locateButton.textContent = `${fieldLabel(finding.field)} · ${finding.message}`;
         row.append(locateButton);
       }
 
@@ -161,56 +287,25 @@ export function renderCheckResults(
       }
       section.append(row);
     }
-    root.append(section);
+    (severity === 'INFO' ? reference : root).append(section);
   }
+  if (info) root.append(reference);
 
-  const trademarkSection = document.createElement('section');
-  trademarkSection.className = 'trademark-section';
-  const trademarkHeading = document.createElement('h2');
-  trademarkHeading.textContent = 'Nhãn hiệu';
-  trademarkSection.append(trademarkHeading);
-  const pairedStatus = document.createElement('div');
-  pairedStatus.className = 'paired-status';
-  const risk = document.createElement('strong');
-  risk.textContent = trademarkState === 'not-configured'
-    ? 'Chưa cấu hình'
-    : trademarkState === 'complete'
-      ? `${trademark?.riskLevel ?? 'UNKNOWN'} · ${trademark?.completeness ?? 'INCOMPLETE'}`
-      : 'Không khả dụng';
-  pairedStatus.append(risk);
-  if (rules.readiness) {
-    const readiness = document.createElement('strong');
-    readiness.textContent = `Sẵn sàng: ${rules.readiness.score === null ? rules.readiness.status : `${rules.readiness.score}/100`}`;
-    pairedStatus.append(readiness);
-  }
-  trademarkSection.append(pairedStatus);
-  if (trademark?.disclaimer) {
-    const disclaimer = document.createElement('p');
-    disclaimer.textContent = trademark.disclaimer;
-    trademarkSection.append(disclaimer);
-  } else {
-    const disclaimer = document.createElement('p');
-    disclaimer.textContent = 'Kết quả nhãn hiệu chỉ là cảnh báo tham khảo, không phải kết luận pháp lý.';
-    trademarkSection.append(disclaimer);
-  }
-  for (const finding of trademark?.findings ?? []) {
-    const item = document.createElement('p');
-    item.className = 'finding';
-    item.dataset.field = finding.field;
-    item.textContent = `${finding.risk}: ${finding.message}`;
-    trademarkSection.append(item);
-  }
-  root.append(trademarkSection);
-
-  const counterSection = document.createElement('section');
-  counterSection.className = 'counters';
-  const counterHeading = document.createElement('h2');
-  counterHeading.textContent = 'Bộ đếm theo giới hạn API';
-  counterSection.append(counterHeading);
-  for (const counter of buildLimitCounters(listing, limits)) {
+  const counters = buildLimitCounters(listing, limits);
+  const optionalCounters = disclosure('Bộ đếm theo giới hạn API');
+  const units: Record<string, string> = {
+    CODE_POINTS: 'ký tự', UTF8_BYTES: 'byte UTF-8', WORDS: 'từ', ITEMS: 'mục', OCCURRENCES: 'lần',
+  };
+  for (const counter of counters) {
     const line = document.createElement('p');
-    line.textContent = `${counter.field}: ${counter.current} / ${counter.limit} (${counter.unit}, ${counter.sourceStatus})`;
-    counterSection.append(line);
+    const unit = Object.hasOwn(units, counter.unit) ? units[counter.unit] : 'đơn vị chưa rõ';
+    line.textContent = `${fieldLabel(counter.field)} · ${counter.current} / ${counter.limit} ${unit}`;
+    if (counter.current > counter.limit) {
+      line.textContent += ' · Vượt giới hạn';
+      root.append(line);
+    } else {
+      optionalCounters.append(line);
+    }
   }
-  root.append(counterSection);
+  if (optionalCounters.childElementCount > 1) root.append(optionalCounters);
 }

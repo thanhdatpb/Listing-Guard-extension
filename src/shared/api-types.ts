@@ -33,6 +33,19 @@ export interface ListingCheckRequest {
   listing: import('../adapters/marketplace-adapter').MarketplaceListingInput;
 }
 
+export interface TrademarkCheckRequest {
+  marketplace: import('./tsv-mapping').Marketplace;
+  listing: import('../adapters/marketplace-adapter').MarketplaceListingInput;
+  product_type?: string;
+}
+
+export interface TrademarkFeedback {
+  checkId: string;
+  findingIndex: number;
+  pack: string;
+  verdict: string;
+}
+
 export interface CheckFinding {
   ruleId: string;
   source: 'RULE' | 'LLM';
@@ -68,7 +81,8 @@ export interface RulesetLimitsResult {
 }
 
 export interface CheckBundleResult {
-  rules: RulesCheckResult;
+  rules: RulesCheckResult | null;
+  rulesMessage?: string;
   limits: LimitView[];
   limitsMessage?: string;
   trademark: TrademarkCheckResult | null;
@@ -76,7 +90,17 @@ export interface CheckBundleResult {
   trademarkMessage?: string;
 }
 
+export interface SourceLink {
+  sourceId: string;
+  label: string;
+  url: string;
+}
+
 export interface TrademarkFinding {
+  mark: string | null;
+  snippet: string;
+  sourceLinks: SourceLink[];
+  matchType: 'EXACT' | 'PHRASE' | 'FUZZY' | 'PLURAL' | 'SOUND_ALIKE' | 'WORD_ORDER_VARIANT' | 'CONTEXT';
   field: string;
   risk: 'LOW' | 'MEDIUM' | 'HIGH' | 'UNKNOWN';
   message: string;
@@ -84,6 +108,7 @@ export interface TrademarkFinding {
 }
 
 export interface TrademarkCheckResult {
+  catalogStatus: 'SERVED' | 'NOT_CONFIGURED';
   checkId: string;
   completeness: 'COMPLETE' | 'INCOMPLETE';
   riskLevel: 'LOW' | 'MEDIUM' | 'HIGH' | 'UNKNOWN';
@@ -104,7 +129,8 @@ export type ExtensionMessage =
     }
   | { type: 'CHECK_CONNECTION' }
   | { type: 'SAVE_TSV_COLUMN_MAPPING'; mapping: import('./tsv-mapping').TsvColumnMapping }
-  | { type: 'CHECK_LISTING'; request: ListingCheckRequest; limits: true };
+  | { type: 'CHECK_LISTING'; request: TrademarkCheckRequest; limits: true }
+  | { type: 'TRADEMARK_FEEDBACK'; checkId: string; findingIndex: number };
 
 export type ExtensionMessageResponse<T = undefined> =
   | { ok: true; data: T }
