@@ -1,8 +1,10 @@
+import { marketplacePreferenceKey, selectionListing, selectionStorageKey } from '../shared/selection';
 import type {
   ExtensionMessage,
   ExtensionMessageResponse,
   TrademarkCheckRequest,
   CheckBundleResult,
+  TrademarkCheckResult,
 } from '../shared/api-types';
 import type { MarketplaceContentResponse } from '../content/bridge';
 import { findingTarget, renderCheckResults } from './check-view';
@@ -35,7 +37,24 @@ const customizationRoot = document.querySelector<HTMLElement>('#customization-fo
 const customizationForm = customizationRoot ? createCustomizationForm(customizationRoot) : undefined;
 const parseTsvButton = document.querySelector<HTMLButtonElement>('#parse-tsv-button');
 let currentTabId: number | undefined;
-let activeMode: 'adapter' | 'manual' = 'adapter';
+type Mode = 'adapter' | 'manual' | 'selection';
+let activeMode: Mode = 'adapter';
+let checkVersion = 0;
+
+const selectionTab = document.querySelector<HTMLButtonElement>('#selection-tab-button');
+const selectionPanel = document.querySelector<HTMLElement>('#selection-panel');
+const selectionMarketplace = document.querySelector<HTMLSelectElement>('#selection-marketplace');
+const selectionText = document.querySelector<HTMLTextAreaElement>('#selection-text');
+const selectionButton = document.querySelector<HTMLButtonElement>('#selection-check-button');
+
+const marketplaceReady = chrome.storage.local.get(marketplacePreferenceKey).then((saved) => {
+  if (selectionMarketplace && saved[marketplacePreferenceKey] === 'AMAZON') selectionMarketplace.value = 'AMAZON';
+}).catch(() => undefined);
+
+function rememberMarketplace(marketplace: Marketplace): void {
+  if (selectionMarketplace) selectionMarketplace.value = marketplace;
+  void chrome.storage.local.set({ [marketplacePreferenceKey]: marketplace }).catch(() => undefined);
+}
 
 async function sendMessage<T>(message: ExtensionMessage): Promise<T> {
   const response = await chrome.runtime.sendMessage(message) as ExtensionMessageResponse<T>;
@@ -67,18 +86,22 @@ async function submitCheck(
   fieldSnapshots: Record<string, string> = {},
 ): Promise<void> {
   if (!status || !results) return;
+  const version = ++checkVersion;
   results.replaceChildren();
   status.textContent = 'Đang kiểm tra quy tắc và nhãn hiệu…';
   try {
-    await productReady;
+    await Promise.all([productReady, marketplaceReady]);
+    if (version !== checkVersion) return;
+    rememberMarketplace(marketplace);
     const productType = productSelect?.value;
     const request: TrademarkCheckRequest = { marketplace, listing, ...(productType ? { product_type: productType } : {}) };
     const bundle = await sendMessage<CheckBundleResult>({ type: 'CHECK_LISTING', request, limits: true });
+    if (version !== checkVersion) return;
     renderCheckResults(results, bundle.rules, bundle.trademark, bundle.trademarkState, listing, bundle.limits, fieldSnapshots, manualMode, bundle);
     status.textContent = bundle.limitsMessage ?? 'Đã hoàn tất lượt kiểm tra.';
   } catch (error) {
     const message = error instanceof Error ? error.message : 'Không thể kiểm tra listing.';
-    if (activeMode !== (manualMode ? 'manual' : 'adapter')) return;
+    if (version !== checkVersion) return;
     renderCheckResults(results, null, null, 'unavailable', listing, [], {}, manualMode,
       { rulesMessage: message, trademarkMessage: message });
     status.textContent = '';
@@ -88,14 +111,16 @@ async function submitCheck(
 async function checkListing(): Promise<void> {
   if (!checkButton || !status) return;
   checkButton.disabled = true;
+  const version = checkVersion;
   status.textContent = 'Đang đọc listing qua marketplace adapter…';
   try {
     const { tabId, listing, fieldSnapshots } = await getListing();
+    if (version !== checkVersion) return;
     currentTabId = tabId;
     activeMode = 'adapter';
     await submitCheck('ETSY', listing, false, fieldSnapshots);
   } catch (error) {
-    status.textContent = error instanceof Error ? error.message : 'Không thể kiểm tra listing.';
+    if (version === checkVersion) status.textContent = error instanceof Error ? error.message : 'Không thể kiểm tra listing.';
   } finally {
     checkButton.disabled = false;
   }
@@ -242,11 +267,17 @@ function setManualFields(listing: MarketplaceListingInput, importedFields: reado
   });
 }
 
-function setActiveTab(mode: 'adapter' | 'manual'): void {
-  if (activeMode !== mode) results?.replaceChildren();
+function setActiveTab(mode: Mode): void {
+  if (activeMode !== mode) {
+    checkVersion++;
+    results?.replaceChildren();
+    if (status) status.textContent = '';
+  }
   activeMode = mode;
   if (adapterPanel) adapterPanel.hidden = mode !== 'adapter';
   if (manualPanel) manualPanel.hidden = mode !== 'manual';
+  if (selectionPanel) selectionPanel.hidden = mode !== 'selection';
+  selectionTab?.setAttribute('aria-selected', String(mode === 'selection'));
   adapterTabButton?.setAttribute('aria-selected', String(mode === 'adapter'));
   manualTabButton?.setAttribute('aria-selected', String(mode === 'manual'));
 }
@@ -296,7 +327,7 @@ adapterTabButton?.addEventListener('click', () => setActiveTab('adapter'));
 manualTabButton?.addEventListener('click', () => setActiveTab('manual'));
 manualCheckButton?.addEventListener('click', () => { void checkManualListing(); });
 parseTsvButton?.addEventListener('click', () => { void parsePastedTsv(); });
-results?.addEventListener('click', (event) => { void handleResultClick(event, currentTabId, activeMode === 'manual'); });
+results?.addEventListener('click', (event) => { void handleResultClick(event, currentTabId, activeMode !== 'adapter'); });
 
 async function exportFixture(): Promise<void> {
   if (!status) return;
@@ -324,3 +355,69 @@ if (__DEV_FIXTURE_CAPTURE__) {
   exportButton.addEventListener('click', () => { void exportFixture(); });
   checkButton?.insertAdjacentElement('afterend', exportButton);
 }
+
+async function checkSelection(): Promise<void> {
+  if (!selectionText || !selectionMarketplace || !results || !status) return;
+  const version = ++checkVersion;
+  const text = selectionText.value;
+  results.replaceChildren();
+  status.textContent = 'Đang kiểm tra nhãn hiệu…';
+  let listing: MarketplaceListingInput;
+  try {
+    listing = selectionListing(text);
+  } catch (error) {
+    status.textContent = error instanceof Error ? error.message : 'Văn bản không hợp lệ.';
+    return;
+  }
+  await Promise.all([productReady, marketplaceReady]);
+  if (version !== checkVersion) return;
+  const marketplace = selectionMarketplace.value as Marketplace;
+  const productType = productSelect?.value;
+  rememberMarketplace(marketplace);
+  try {
+    const trademark = await sendMessage<TrademarkCheckResult>({ type: 'CHECK_SELECTION', text, marketplace, productType });
+    if (version !== checkVersion) return;
+    renderCheckResults(results, null, trademark, 'complete', listing, [], {}, true, { trademarkOnly: true });
+    status.textContent = '';
+  } catch (error) {
+    if (version !== checkVersion) return;
+    const message = error instanceof Error ? error.message : 'Không thể kiểm tra nhãn hiệu.';
+    renderCheckResults(results, null, null, 'unavailable', listing, [], {}, true,
+      { trademarkOnly: true, trademarkMessage: message });
+    status.textContent = '';
+  }
+}
+
+selectionTab?.addEventListener('click', () => setActiveTab('selection'));
+selectionButton?.addEventListener('click', () => { void checkSelection(); });
+selectionText?.addEventListener('input', () => {
+  checkVersion++;
+  results?.replaceChildren();
+  if (status) status.textContent = '';
+});
+
+async function listenForSelections(): Promise<void> {
+  const { id } = await chrome.windows.getCurrent();
+  if (id === undefined || !selectionText) return;
+  const textarea = selectionText;
+  async function receive(): Promise<void> {
+    const text = await sendMessage<string | null>({ type: 'TAKE_SELECTION', windowId: id! });
+    if (text === null) return;
+    setActiveTab('selection');
+    textarea.value = text;
+    void checkSelection();
+  }
+  function readPending(): void {
+    void receive().catch(() => {
+      if (status) status.textContent = 'Không đọc được văn bản đã chọn.';
+    });
+  }
+  chrome.storage.onChanged.addListener((changes, area) => {
+    if (area === 'session' && changes[selectionStorageKey(id)]?.newValue !== undefined) readPending();
+  });
+  readPending();
+}
+
+void listenForSelections().catch(() => {
+  if (status) status.textContent = 'Không tìm thấy cửa sổ để nhận văn bản đã chọn.';
+});

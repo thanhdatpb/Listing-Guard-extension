@@ -1,3 +1,5 @@
+import { installSelectionMenu } from './selection-menu';
+import { selectionListing } from '../shared/selection';
 import { ApiClientError, ListingGuardApiClient } from './api-client';
 import type { ApiSettings, ExtensionMessage, ExtensionMessageResponse, PublicSettings } from '../shared/api-types';
 
@@ -8,6 +10,7 @@ const STORAGE_KEY = 'listingGuardSettings';
 
 const apiClient = new ListingGuardApiClient();
 configureSidePanelOnActionClick(chrome.sidePanel);
+const takeSelection = installSelectionMenu(chrome);
 
 function isOptionsPage(sender: chrome.runtime.MessageSender): boolean {
   return sender.url === chrome.runtime.getURL('src/options/index.html');
@@ -105,6 +108,13 @@ async function handleMessage(message: ExtensionMessage): Promise<ExtensionMessag
     return { ok: true, data: { saved: true } };
   }
 
+  if (message.type === 'TAKE_SELECTION') {
+    if (!Number.isSafeInteger(message.windowId) || message.windowId < 0) {
+      return { ok: false, error: { message: 'Không tìm thấy cửa sổ hiện tại.' } };
+    }
+    return { ok: true, data: await takeSelection(message.windowId) };
+  }
+
   const settings = await readSettings();
   if (!settings) {
     return { ok: false, error: { message: 'Hãy lưu cấu hình API trước khi kiểm tra listing.' } };
@@ -132,6 +142,21 @@ async function handleMessage(message: ExtensionMessage): Promise<ExtensionMessag
     return { ok: true, data: bundle };
   }
 
+  if (message.type === 'CHECK_SELECTION') {
+    let listing;
+    try {
+      listing = selectionListing(message.text);
+    } catch (error) {
+      return { ok: false, error: { message: error instanceof Error ? error.message : 'Văn bản không hợp lệ.' } };
+    }
+    const data = await apiClient.checkTrademark(settings, {
+      marketplace: message.marketplace,
+      listing,
+      ...(message.productType ? { product_type: message.productType } : {}),
+    });
+    return { ok: true, data };
+  }
+
   if (message.type === 'TRADEMARK_FEEDBACK') {
     if (!message.checkId || !Number.isSafeInteger(message.findingIndex) || message.findingIndex < 0) {
       return { ok: false, error: { message: 'Cảnh báo cần báo nhầm không hợp lệ.' } };
@@ -148,7 +173,7 @@ chrome.runtime.onMessage.addListener((message: unknown, sender, sendResponse) =>
   if (!isExtensionMessage(message)) {
     return false;
   }
-  const allowed = (message.type === 'CHECK_LISTING' || message.type === 'TRADEMARK_FEEDBACK')
+  const allowed = (['CHECK_LISTING', 'TRADEMARK_FEEDBACK', 'TAKE_SELECTION', 'CHECK_SELECTION'].includes(message.type))
     ? isSidePanelPage(sender)
     : message.type === 'GET_SETTINGS'
       ? isOptionsPage(sender) || isSidePanelPage(sender)

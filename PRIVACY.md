@@ -13,4 +13,6 @@ The extension does not automatically save or publish listings, edit their fields
 bulk. Listing text and pasted TSV rows are not stored in extension storage. The ordered field names used for TSV column
 mapping may be stored locally in `chrome.storage.local`.
 
+With **Kiểm chữ**, the extension receives the selected text Chrome provides when you choose **Kiểm nhãn hiệu** from the context menu. The text is handed to the Side Panel through in-memory session storage and removed as soon as it is read. Text pasted into the panel is sent when you click **Kiểm lại**. The configured API receives the submitted text, marketplace and optional product type for trademark checking. Keep buyer names, addresses and messages out of both workflows. The last marketplace and product choice may be stored locally.
+
 This draft will be completed with the shipped data flows and retention details before release.

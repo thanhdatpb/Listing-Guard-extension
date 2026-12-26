@@ -15,6 +15,7 @@
       </header>
       <div class="tabs" role="tablist" aria-label="Chế độ nhập listing">
         <button id="adapter-tab-button" type="button" role="tab" aria-selected="true" aria-controls="adapter-panel">Trang hiện tại</button>
+        <button id="selection-tab-button" type="button" role="tab" aria-selected="false" aria-controls="selection-panel">Kiểm chữ</button>
         <button id="manual-tab-button" type="button" role="tab" aria-selected="false" aria-controls="manual-panel">Nhập tay</button>
       </div>
       <section id="adapter-panel" role="tabpanel" aria-labelledby="adapter-tab-button">
@@ -37,6 +38,16 @@
         <textarea id="tsv-row" rows="3" placeholder="Sao chép một hàng từ Google Sheets, dán vào đây, rồi chọn Dán từ Google Sheet."></textarea>
         <button id="parse-tsv-button" class="secondary" type="button">Dán từ Google Sheet</button>
         <button id="manual-check-button" type="button">Kiểm tra listing nhập tay</button>
+      </section>
+      <section id="selection-panel" role="tabpanel" aria-labelledby="selection-tab-button" hidden>
+        <label for="selection-marketplace">Sàn</label>
+        <select id="selection-marketplace">
+          <option value="ETSY">Etsy</option>
+          <option value="AMAZON">Amazon</option>
+        </select>
+        <label for="selection-text">Văn bản cần kiểm tra nhãn hiệu</label>
+        <textarea id="selection-text" rows="5" placeholder="Dán văn bản hoặc chọn văn bản từ menu chuột phải."></textarea>
+        <button id="selection-check-button" type="button">Kiểm lại</button>
       </section>
       <label for="trademark-product">Loại sản phẩm</label>
       <select id="trademark-product"></select>

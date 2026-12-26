@@ -59,6 +59,10 @@ Example default Amazon TSV row (columns in the default order):
 Travel Backpack	Acme	Lightweight	A durable day pack	backpack travel	BACKPACK
 ```
 
+## Kiểm chữ
+
+Bôi đen văn bản trong Chrome rồi chọn **Kiểm nhãn hiệu** từ menu chuột phải. Side Panel gửi đoạn được chọn tới API đã cấu hình để kiểm tra nhãn hiệu. Bạn cũng có thể dán văn bản vào tab **Kiểm chữ**, chọn sàn và loại sản phẩm, rồi bấm **Kiểm lại**. Với Google Sheets, hãy sao chép rồi dán nội dung ô. Không chọn tên, địa chỉ hoặc tin nhắn của người mua.
+
 ## API contract
 
 `docs/contract/` holds a copy of the Listing Guard API's OpenAPI document and input schema (source commit and hashes in
