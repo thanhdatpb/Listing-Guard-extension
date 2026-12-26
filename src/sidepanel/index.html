@@ -11,14 +11,14 @@
       <header>
         <p class="eyebrow">LISTING GUARD</p>
         <h1>Kiểm tra listing</h1>
-        <p class="intro">Chọn trang soạn hiện tại hoặc nhập listing bằng tay để gửi tới API bạn đã cấu hình.</p>
+        <p class="intro">Kiểm nhãn hiệu cho văn bản hoặc kiểm tra listing bằng API đã cấu hình.</p>
       </header>
       <div class="tabs" role="tablist" aria-label="Chế độ nhập listing">
-        <button id="adapter-tab-button" type="button" role="tab" aria-selected="true" aria-controls="adapter-panel">Trang hiện tại</button>
-        <button id="selection-tab-button" type="button" role="tab" aria-selected="false" aria-controls="selection-panel">Kiểm chữ</button>
+        <button id="adapter-tab-button" type="button" role="tab" hidden aria-selected="false" aria-controls="adapter-panel">Trang hiện tại</button>
+        <button id="selection-tab-button" type="button" role="tab" aria-selected="true" aria-controls="selection-panel">Kiểm chữ</button>
         <button id="manual-tab-button" type="button" role="tab" aria-selected="false" aria-controls="manual-panel">Nhập tay</button>
       </div>
-      <section id="adapter-panel" role="tabpanel" aria-labelledby="adapter-tab-button">
+      <section id="adapter-panel" hidden role="tabpanel" aria-labelledby="adapter-tab-button">
         <p class="intro">Đọc listing từ trang soạn Etsy đang mở.</p>
         <button id="check-button" type="button">Kiểm tra</button>
       </section>
@@ -39,7 +39,7 @@
         <button id="parse-tsv-button" class="secondary" type="button">Dán từ Google Sheet</button>
         <button id="manual-check-button" type="button">Kiểm tra listing nhập tay</button>
       </section>
-      <section id="selection-panel" role="tabpanel" aria-labelledby="selection-tab-button" hidden>
+      <section id="selection-panel" role="tabpanel" aria-labelledby="selection-tab-button">
         <label for="selection-marketplace">Sàn</label>
         <select id="selection-marketplace">
           <option value="ETSY">Etsy</option>
@@ -51,7 +51,7 @@
       </section>
       <label for="trademark-product">Loại sản phẩm</label>
       <select id="trademark-product"></select>
-      <p id="status" role="status" aria-live="polite">Chọn tab để đọc listing từ trang Etsy hoặc nhập nội dung bằng tay.</p>
+      <p id="status" role="status" aria-live="polite"></p>
       <div id="results"></div>
     </main>
     <script type="module" src="./index.ts"></script>

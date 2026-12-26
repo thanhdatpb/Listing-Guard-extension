@@ -37,9 +37,8 @@ The normal `npm run build` output is the production build and does not include e
 The capture feature preserves page structure and useful `id`, `name`, `data-*`, and `aria-*` attributes where possible.
 Do not send an unreviewed raw page dump; only send the exported, sanitized fixture.
 
-Load the generated `dist/` folder as an unpacked extension from `chrome://extensions` with Developer mode enabled.
-Click the Listing Guard toolbar icon to open the Side Panel. Use **Trang hiện tại** for an Etsy editor with an available
-adapter, or **Nhập tay** to enter Etsy or Amazon fields. To import one Google Sheets row, copy a row, paste it in the TSV
+Run `npm run package` to build the release and create a versioned ZIP. See the [Vietnamese installation guide](docs/cai-dat.md).
+Click the Listing Guard toolbar icon to open the Side Panel. The release starts in **Kiểm chữ**. Use **Nhập tay** to enter Etsy or Amazon fields. To import one Google Sheets row, copy a row, paste it in the TSV
 box, then click **Dán từ Google Sheet**. Configure the field order in Options first; the extension stores only field names
 and their order, never the row contents.
 

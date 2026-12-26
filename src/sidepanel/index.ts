@@ -11,7 +11,6 @@ import { findingTarget, renderCheckResults } from './check-view';
 
 import type { MarketplaceListingInput, EtsyListingInput } from '../adapters/marketplace-adapter';
 import { DEFAULT_TSV_COLUMN_MAPPING, mapTsvRow, normalizeManualListing, parseTsvRow, type Marketplace } from '../shared/tsv-mapping';
-import { sanitizeFixtureHtml } from '../dev/fixture-sanitizer';
 import { createCustomizationForm } from './customization-form';
 import { createCodeField, readCodeField, writeCodeField } from './etsy-fields';
 import { DEFAULT_WHEN_MADE, DEFAULT_WHO_MADE, WHEN_MADE_CODES, WHO_MADE_CODES } from '../shared/etsy-codes';
@@ -38,7 +37,7 @@ const customizationForm = customizationRoot ? createCustomizationForm(customizat
 const parseTsvButton = document.querySelector<HTMLButtonElement>('#parse-tsv-button');
 let currentTabId: number | undefined;
 type Mode = 'adapter' | 'manual' | 'selection';
-let activeMode: Mode = 'adapter';
+let activeMode: Mode = __DEV_FIXTURE_CAPTURE__ ? 'adapter' : 'selection';
 let checkVersion = 0;
 
 const selectionTab = document.querySelector<HTMLButtonElement>('#selection-tab-button');
@@ -66,17 +65,27 @@ async function sendMessage<T>(message: ExtensionMessage): Promise<T> {
   return response.data;
 }
 
-async function getListing(): Promise<{ tabId: number; listing: EtsyListingInput; fieldSnapshots: Record<string, string> }> {
+async function injectEtsyBridge(): Promise<number> {
   const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
-  if (tab?.id === undefined) throw new Error('Không tìm thấy tab Etsy đang hoạt động.');
-  const response = await chrome.tabs.sendMessage(tab.id, { type: 'READ_LISTING' }) as MarketplaceContentResponse;
+  const patterns: readonly string[] = chrome.runtime.getManifest().host_permissions ?? [];
+  const url = tab?.url;
+  if (tab?.id === undefined || !url || !patterns.some((pattern) => url.startsWith(pattern.slice(0, -1)))) {
+    throw new Error('Hãy mở trang soạn Etsy trong tab hiện tại.');
+  }
+  await chrome.scripting.executeScript({ target: { tabId: tab.id }, files: ['src/content.js'] });
+  return tab.id;
+}
+
+async function getListing(): Promise<{ tabId: number; listing: EtsyListingInput; fieldSnapshots: Record<string, string> }> {
+  const tabId = await injectEtsyBridge();
+  const response = await chrome.tabs.sendMessage(tabId, { type: 'READ_LISTING' }) as MarketplaceContentResponse;
   if (!response.ok) {
     throw new Error(response.code === 'ADAPTER_UNAVAILABLE'
       ? 'Chưa có adapter cho trang này. Chuyển sang tab “Nhập tay” để kiểm tra listing.'
       : 'Không tìm thấy dữ liệu listing trên trang hiện tại.');
   }
   if (!response.listing) throw new Error('Adapter không trả về dữ liệu listing.');
-  return { tabId: tab.id, listing: response.listing, fieldSnapshots: response.fieldSnapshots ?? {} };
+  return { tabId, listing: response.listing, fieldSnapshots: response.fieldSnapshots ?? {} };
 }
 
 async function submitCheck(
@@ -333,12 +342,10 @@ async function exportFixture(): Promise<void> {
   if (!status) return;
   status.textContent = 'Đang tạo fixture đã làm sạch…';
   try {
-    const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
-    if (tab?.id === undefined) throw new Error('Không tìm thấy tab hiện tại.');
-    const response = await chrome.tabs.sendMessage(tab.id, { type: 'EXPORT_FIXTURE_DOM' }) as MarketplaceContentResponse;
+    const tabId = await injectEtsyBridge();
+    const response = await chrome.tabs.sendMessage(tabId, { type: 'EXPORT_FIXTURE_DOM' }) as MarketplaceContentResponse;
     if (!response.ok || !response.html) throw new Error('Không thể đọc DOM của trang hiện tại.');
-    const sanitized = sanitizeFixtureHtml(response.html, tab.url ?? '');
-    const url = URL.createObjectURL(new Blob([sanitized.html], { type: 'text/html;charset=utf-8' }));
+    const url = URL.createObjectURL(new Blob([response.html], { type: 'text/html;charset=utf-8' }));
     await chrome.downloads.download({ url, filename: 'listing-guard-fixture.html', saveAs: true });
     status.textContent = 'Đã tải fixture đã làm sạch. Kiểm tra file trước khi gửi.';
     window.setTimeout(() => URL.revokeObjectURL(url), 60_000);
@@ -347,7 +354,9 @@ async function exportFixture(): Promise<void> {
   }
 }
 
+setActiveTab(activeMode);
 if (__DEV_FIXTURE_CAPTURE__) {
+  if (adapterTabButton) adapterTabButton.hidden = false;
   const exportButton = document.createElement('button');
   exportButton.type = 'button';
   exportButton.className = 'secondary';
@@ -399,9 +408,10 @@ selectionText?.addEventListener('input', () => {
 async function listenForSelections(): Promise<void> {
   const { id } = await chrome.windows.getCurrent();
   if (id === undefined || !selectionText) return;
+  const windowId = id;
   const textarea = selectionText;
   async function receive(): Promise<void> {
-    const text = await sendMessage<string | null>({ type: 'TAKE_SELECTION', windowId: id! });
+    const text = await sendMessage<string | null>({ type: 'TAKE_SELECTION', windowId });
     if (text === null) return;
     setActiveTab('selection');
     textarea.value = text;
@@ -413,7 +423,7 @@ async function listenForSelections(): Promise<void> {
     });
   }
   chrome.storage.onChanged.addListener((changes, area) => {
-    if (area === 'session' && changes[selectionStorageKey(id)]?.newValue !== undefined) readPending();
+    if (area === 'session' && changes[selectionStorageKey(windowId)]?.newValue !== undefined) readPending();
   });
   readPending();
 }

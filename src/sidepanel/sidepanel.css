@@ -42,3 +42,15 @@ button.apply-suggestion { flex: 0 0 auto; padding: 8px; border: 1px solid #075a9
 .paired-status { display: flex; align-items: stretch; gap: 8px; margin: 10px 0; }
 .paired-status strong { flex: 1; display: grid; place-items: center; min-height: 52px; padding: 8px; border-radius: 7px; background: #edf3f7; text-align: center; font-size: 15px; }
 .trademark-section p, .counters p { font-size: 12px; line-height: 1.45; }
+
+#selection-panel { display: grid; gap: 8px; }
+#selection-panel label, label[for="trademark-product"] { font-size: 13px; font-weight: 700; }
+label[for="trademark-product"] { display: block; margin: 14px 0 6px; }
+#selection-panel textarea, #selection-marketplace, #trademark-product {
+  width: 100%; min-height: 40px; padding: 9px; border: 1px solid #bdc8d2; border-radius: 6px;
+  color: inherit; background: #fff; font: inherit;
+}
+#selection-panel textarea { resize: vertical; }
+[data-action="trademark-feedback"] { padding: 5px 8px; font-size: 12px; }
+#results details { margin-top: 12px; }
+#results summary { cursor: pointer; }

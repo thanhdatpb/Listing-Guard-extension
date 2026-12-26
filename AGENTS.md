@@ -9,7 +9,7 @@
 - All API requests go through the extension service worker. Store the API key and base URL only in
   `chrome.storage.local`, never in sync storage, page DOM, logs or error text. Send Cloudflare Access headers only when
   the user configured them.
-- Keep install-time host permission limited to the Etsy listing editor. Ask for API host access as an optional
+- Declare only the old and current Etsy editor patterns as install-time host permissions. Chrome grants access at the host level; restrict injection and bridge requests to the editor paths in code. Ask for API host access as an optional
   permission when saving the user's API configuration. Never request `tabs`, `<all_urls>`, history or cookies.
 - Use no remote code, `eval`, CDN scripts or remotely loaded dependencies. Preserve Manifest V3's default CSP.
 - Keep Etsy selectors in one versioned file under `src/adapters/etsy/`. Use only checked-in `fixtures/etsy/*.html` as

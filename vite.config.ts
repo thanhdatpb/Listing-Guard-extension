@@ -6,10 +6,17 @@ import { defineConfig, type Plugin } from 'vite';
 const projectRoot = fileURLToPath(new URL('.', import.meta.url));
 const devFixtureCaptureEnabled = process.env.LISTING_GUARD_DEV === '1';
 
-function devManifestPlugin(): Plugin {
+function extensionBuildPlugin(): Plugin {
   return {
-    name: 'listing-guard-dev-manifest',
+    name: 'listing-guard-extension-build',
     apply: 'build',
+    renderChunk(code, chunk) {
+      if (chunk.name !== 'content') return null;
+      if (chunk.imports.length || chunk.dynamicImports.length || chunk.exports.length) {
+        this.error('The injected content entry must be a self-contained classic script.');
+      }
+      return { code: `(() => {\n${code}\n})();`, map: null };
+    },
     async closeBundle() {
       if (!devFixtureCaptureEnabled) return;
       const manifestPath = resolve(projectRoot, 'dist/manifest.json');
@@ -24,7 +31,7 @@ function devManifestPlugin(): Plugin {
 
 export default defineConfig({
   define: { __DEV_FIXTURE_CAPTURE__: JSON.stringify(devFixtureCaptureEnabled) },
-  plugins: [devManifestPlugin()],
+  plugins: [extensionBuildPlugin()],
   publicDir: 'public',
   build: {
     outDir: 'dist',

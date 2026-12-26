@@ -1,3 +1,4 @@
+import { sanitizeFixtureDocument } from '../dev/fixture-sanitizer';
 import type { ListingField, MarketplaceAdapter } from '../adapters/marketplace-adapter';
 
 export type MarketplaceContentMessage =
@@ -45,7 +46,7 @@ export function installMarketplaceBridge(
       if (!fixtureCapture.enabled || !documentRef?.documentElement) {
         sendResponse({ ok: false, code: 'INVALID_MESSAGE' });
       } else {
-        sendResponse({ ok: true, html: '<!doctype html>\n' + documentRef.documentElement.outerHTML });
+        sendResponse({ ok: true, html: sanitizeFixtureDocument(documentRef, documentRef.URL).html });
       }
       return false;
     }

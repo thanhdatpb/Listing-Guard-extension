@@ -61,6 +61,10 @@ const fields: Record<string, string> = {
   materials: 'Chất liệu', images: 'Hình ảnh', item_highlights: 'Điểm nổi bật của sản phẩm', taxonomy_path: 'Đường dẫn danh mục',
 };
 
+function trademarkLevel(risk: string): string {
+  return risk === 'LOW' || risk === 'MEDIUM' || risk === 'HIGH' ? levelLabel(risk) : 'Chưa rõ';
+}
+
 function fieldLabel(path: string): string {
   const [base] = path.split(/[.[]/u);
   const index = /\[(\d+)\]/u.exec(path);
@@ -149,14 +153,14 @@ export function renderCheckResults(
   const review = groups.WARNING.length + count('MEDIUM');
   const info = groups.INFO.length + count('LOW');
   const trademarkReason = trademarkState === 'not-configured' || trademark?.catalogStatus === 'NOT_CONFIGURED'
-    ? 'Danh mục nhãn hiệu chưa cấu hình.'
+    ? messages.trademarkMessage ?? 'Danh mục nhãn hiệu chưa cấu hình.'
     : !trademark
       ? messages.trademarkMessage ?? 'Không nhận được kết quả nhãn hiệu.'
       : trademark.completeness === 'INCOMPLETE'
         ? 'Một số quy tắc nhãn hiệu chưa chạy xong.'
         : trademark.completeness !== 'COMPLETE' || trademark.catalogStatus !== 'SERVED'
-          || levelLabel(trademark.riskLevel) === 'Chưa rõ'
-          || trademarks.some((finding) => levelLabel(finding.risk) === 'Chưa rõ')
+          || trademarkLevel(trademark.riskLevel) === 'Chưa rõ'
+          || trademarks.some((finding) => trademarkLevel(finding.risk) === 'Chưa rõ')
           ? 'Có kết quả nhãn hiệu chưa rõ.'
           : '';
   const rulesReason = messages.trademarkOnly ? '' : !rules
@@ -181,7 +185,7 @@ export function renderCheckResults(
   const paired = document.createElement('div');
   paired.className = 'paired-status';
   const risk = document.createElement('strong');
-  risk.textContent = `Nhãn hiệu · ${trademarkReason ? 'Chưa kiểm đủ' : trademark?.riskLevel === 'LOW' ? 'Ổn' : levelLabel(trademark?.riskLevel ?? '')}`;
+  risk.textContent = `Nhãn hiệu · ${trademarkReason ? 'Chưa kiểm đủ' : trademark?.riskLevel === 'LOW' ? 'Ổn' : trademarkLevel(trademark?.riskLevel ?? '')}`;
   paired.append(risk);
   if (rules?.readiness) {
     const readiness = document.createElement('strong');
@@ -213,7 +217,7 @@ export function renderCheckResults(
     }
     const row = document.createElement('p');
     row.className = 'finding';
-    row.textContent = [levelLabel(finding.risk), fieldLabel(finding.field), finding.snippet,
+    row.textContent = [trademarkLevel(finding.risk), fieldLabel(finding.field), finding.snippet,
       finding.message, finding.suggestion].filter(Boolean).join(' · ');
     for (const source of finding.sourceLinks ?? []) {
       let url: URL;
