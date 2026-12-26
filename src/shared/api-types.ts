@@ -130,6 +130,8 @@ export type ExtensionMessage =
   | { type: 'CHECK_CONNECTION' }
   | { type: 'SAVE_TSV_COLUMN_MAPPING'; mapping: import('./tsv-mapping').TsvColumnMapping }
   | { type: 'CHECK_LISTING'; request: TrademarkCheckRequest; limits: true }
+  | { type: 'TAKE_SELECTION'; windowId: number }
+  | { type: 'CHECK_SELECTION'; text: string; marketplace: import('./tsv-mapping').Marketplace; productType?: string }
   | { type: 'TRADEMARK_FEEDBACK'; checkId: string; findingIndex: number };
 
 export type ExtensionMessageResponse<T = undefined> =

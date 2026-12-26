@@ -4,6 +4,7 @@ import { describe, expect, it } from 'vitest';
 
 interface Manifest {
   manifest_version: number;
+  minimum_chrome_version: string;
   description: string;
   permissions: string[];
   host_permissions: string[];
@@ -23,6 +24,9 @@ describe('extension manifest', () => {
 
   it('keeps install-time access to the Etsy listing editor only and requests no broad permission', () => {
     expect(manifest.manifest_version).toBe(3);
+    expect(manifest.minimum_chrome_version).toBe('116');
+    expect(manifest.permissions).toEqual(['storage', 'sidePanel', 'contextMenus']);
+    expect(manifest.optional_host_permissions).toEqual(['https://*/*', 'http://*/*']);
     expect(manifest.host_permissions).toEqual(['https://www.etsy.com/your/shops/me/tools/listings/*']);
     const all = [...manifest.permissions, ...manifest.host_permissions, ...manifest.optional_host_permissions];
     for (const forbidden of ['tabs', '<all_urls>', 'history', 'cookies']) expect(all).not.toContain(forbidden);
