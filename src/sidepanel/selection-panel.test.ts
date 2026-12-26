@@ -28,6 +28,8 @@ it('reads the pending selection on startup and renders only the newest check aft
   });
   try {
     await import('./index');
+    expect(document.querySelector<HTMLButtonElement>('#adapter-tab-button')?.hidden).toBe(true);
+    expect(document.querySelector<HTMLElement>('#selection-panel')?.hidden).toBe(false);
     await vi.waitFor(() => expect(completions).toHaveLength(1));
     expect(send).toHaveBeenCalledWith({ type: 'CHECK_SELECTION', text: 'first selection', marketplace: 'AMAZON', productType: 'mug' });
     pending = 'second selection';

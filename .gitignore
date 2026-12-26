@@ -4,3 +4,4 @@ coverage/
 .serena/
 .DS_Store
 *.log
+listing-guard-extension-*.zip

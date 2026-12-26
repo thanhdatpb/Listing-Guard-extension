@@ -7,6 +7,7 @@ const imageUrlPattern = /https?:\/\/[^\s"'<>)]*(?:\.png|\.jpe?g|\.gif|\.webp|\.a
 function sanitizeUrlValue(value: string): string {
   return value
     .replace(/(\/(?:listing|listings|shop|shops)\/)(\d+)(?=\/|[?#]|$)/giu, '$1*')
+    .replace(/(\/listing-editor\/(?:edit|copy)\/)\d+(?=\/|[?#]|$)/giu, '$1*')
     .replace(/([?&](?:listing|shop)(?:_?id)=)[^&#]*/giu, '$1*')
     .replace(/([?&](?:access[_-]?token|token|api[_-]?key|secret|auth|email|session|csrf)=)[^&#]*/giu, '$1[redacted]')
     .replace(/(https?:\/\/)[^/@\s]+@/giu, '$1[redacted]@');
@@ -40,13 +41,64 @@ export interface SanitizedFixture {
   sourceUrl: string;
 }
 
-export function sanitizeFixtureHtml(html: string, pageUrl: string): SanitizedFixture {
-  const parser = new DOMParser();
-  const parsed = parser.parseFromString(html, 'text/html');
-  const sourceUrl = sanitizeText(sanitizeUrlValue(pageUrl)).replace(/[\r\n]/gu, '').replace(/--/gu, '-');
+const editableSelector = '[contenteditable]:not([contenteditable="false"]), [role="textbox"]';
+const nonTextTypes = ['checkbox', 'radio', 'button', 'submit', 'reset', 'file', 'image'];
 
-  parsed.querySelectorAll('script, iframe, object, embed, noscript').forEach((element) => element.remove());
-  for (const element of parsed.querySelectorAll('*')) {
+function* documentParts(root: Document | DocumentFragment): Generator<Document | DocumentFragment> {
+  yield root;
+  for (const template of root.querySelectorAll('template')) yield* documentParts(template.content);
+}
+
+function fieldValues(source: Document): Set<string> {
+  const values = new Set<string>();
+  function collect(value: string | null): void {
+    if (value?.trim()) {
+      values.add(value);
+      values.add(value.trim());
+    }
+  }
+  for (const part of documentParts(source)) {
+    for (const input of part.querySelectorAll('input')) {
+      if (nonTextTypes.includes(input.type)) continue;
+      collect(input.value);
+      collect(input.getAttribute('value'));
+    }
+    for (const textarea of part.querySelectorAll('textarea')) {
+      collect(textarea.value);
+      collect(textarea.defaultValue);
+    }
+    for (const editable of part.querySelectorAll(editableSelector)) collect(editable.textContent);
+  }
+  return values;
+}
+
+export function sanitizeFixtureHtml(html: string, pageUrl: string): SanitizedFixture {
+  return sanitizeFixtureDocument(new DOMParser().parseFromString(html, 'text/html'), pageUrl);
+}
+
+export function sanitizeFixtureDocument(source: Document, pageUrl: string): SanitizedFixture {
+  const values = [...fieldValues(source)].sort((a, b) => b.length - a.length);
+  const pattern = values.length
+    ? new RegExp(values.map((value) => value.replace(/[.*+?^${}()|[\]\\]/gu, '\\$&')).join('|'), 'gu')
+    : null;
+  const redact = (value: string) => pattern ? value.replace(pattern, '[dữ liệu mẫu]') : value;
+  const parsed = source.cloneNode(true) as Document;
+  const sourceUrl = sanitizeText(redact(pageUrl)).replace(/[\r\n]/gu, '').replace(/--/gu, '-');
+
+  for (const part of documentParts(parsed)) sanitizePart(part, redact);
+  const htmlOutput = `<!doctype html>\n<!-- Source URL: ${sourceUrl} -->\n${parsed.documentElement.outerHTML}`;
+  return { html: htmlOutput, sourceUrl };
+}
+
+function sanitizePart(part: Document | DocumentFragment, redact: (value: string) => string): void {
+  part.querySelectorAll('script, iframe, object, embed, noscript').forEach((element) => element.remove());
+  const documentRef = part instanceof Document ? part : part.ownerDocument;
+  const walker = documentRef.createTreeWalker(part, NodeFilter.SHOW_TEXT | NodeFilter.SHOW_COMMENT);
+  while (walker.nextNode()) {
+    const node = walker.currentNode as CharacterData;
+    node.data = sanitizeText(redact(node.data));
+  }
+  for (const element of part.querySelectorAll('*')) {
     for (const attribute of [...element.attributes]) {
       const name = attribute.name.toLowerCase();
       if (name.startsWith('on')) {
@@ -57,36 +109,21 @@ export function sanitizeFixtureHtml(html: string, pageUrl: string): SanitizedFix
         || ((name === 'href' || name.startsWith('data-')) && isImageUrl(attribute.value))) {
         element.removeAttribute(attribute.name);
       } else {
-        element.setAttribute(attribute.name, sanitizeText(attribute.value));
+        element.setAttribute(attribute.name, sanitizeText(redact(attribute.value)));
       }
     }
 
     if (element instanceof HTMLInputElement) {
       if (element.type.toLowerCase() === 'hidden') {
         element.removeAttribute('value');
-      } else if (!['checkbox', 'radio', 'button', 'submit', 'reset', 'file'].includes(element.type.toLowerCase())) {
+      } else if (!nonTextTypes.includes(element.type)) {
         element.setAttribute('value', element.type === 'email' ? 'seller@example.invalid' : 'Dữ liệu mẫu');
       }
     } else if (element instanceof HTMLTextAreaElement) {
       element.textContent = 'Mô tả mẫu';
     }
-    if (element.hasAttribute('contenteditable') || element.getAttribute('role') === 'textbox') {
+    if (element.matches(editableSelector)) {
       replaceEditableText(element);
     }
   }
-
-  const textWalker = parsed.createTreeWalker(parsed.body, NodeFilter.SHOW_TEXT);
-  while (textWalker.nextNode()) {
-    const node = textWalker.currentNode as Text;
-    if (node.textContent) node.textContent = sanitizeText(node.textContent);
-  }
-
-  const commentWalker = parsed.createTreeWalker(parsed, NodeFilter.SHOW_COMMENT);
-  while (commentWalker.nextNode()) {
-    const comment = commentWalker.currentNode as Comment;
-    comment.data = sanitizeText(comment.data);
-  }
-
-  const htmlOutput = `<!doctype html>\n<!-- Source URL: ${sourceUrl} -->\n${parsed.documentElement.outerHTML}`;
-  return { html: htmlOutput, sourceUrl };
 }

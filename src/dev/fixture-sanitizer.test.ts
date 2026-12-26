@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { sanitizeFixtureHtml } from './fixture-sanitizer';
+import { sanitizeFixtureDocument, sanitizeFixtureHtml } from './fixture-sanitizer';
 
 describe('fixture sanitizer', () => {
   it('removes secrets and personal data while retaining useful markup and identifiers', () => {
@@ -37,4 +37,26 @@ describe('fixture sanitizer', () => {
     expect(output.querySelector('#listing-title')?.getAttribute('value')).toBe('Dữ liệu mẫu');
     expect(output.querySelector('[contenteditable="true"]')?.textContent).toBe('Văn bản mẫu');
   });
+});
+
+it('removes live field values from the preview, attributes, head, comments and templates', () => {
+  const doc = new DOMParser().parseFromString(`
+    <html><head><title>Imaginary [POD] &amp; sample</title></head><body>
+      <input id="title-field" value="Earlier invented title">
+      <h1 aria-label="Preview Imaginary [POD] &amp; sample" data-title="Imaginary [POD] &amp; sample">
+        Imaginary [POD] &amp; sample
+      </h1>
+      <!-- Imaginary [POD] & sample -->
+      <template><p data-preview="Imaginary [POD] &amp; sample">Imaginary [POD] &amp; sample</p></template>
+    </body></html>`, 'text/html');
+  const input = doc.querySelector('input')!;
+  input.value = 'Imaginary [POD] & sample';
+  const result = sanitizeFixtureDocument(doc, 'https://www.etsy.com/your/shops/me/listing-editor/edit/12345');
+  expect(result.html).not.toContain('Imaginary');
+  expect(result.html).not.toContain('Earlier invented title');
+  expect(result.html).toContain('aria-label="Preview [dữ liệu mẫu]"');
+  expect(result.html).toContain('data-title="[dữ liệu mẫu]"');
+  expect(result.html).toContain('id="title-field"');
+  expect(result.sourceUrl).toMatch(/edit\/\*$/u);
+  expect(input.value).toBe('Imaginary [POD] & sample');
 });

@@ -7,6 +7,7 @@ interface Manifest {
   minimum_chrome_version: string;
   description: string;
   permissions: string[];
+  content_scripts?: unknown;
   host_permissions: string[];
   optional_host_permissions: string[];
 }
@@ -25,9 +26,13 @@ describe('extension manifest', () => {
   it('keeps install-time access to the Etsy listing editor only and requests no broad permission', () => {
     expect(manifest.manifest_version).toBe(3);
     expect(manifest.minimum_chrome_version).toBe('116');
-    expect(manifest.permissions).toEqual(['storage', 'sidePanel', 'contextMenus']);
+    expect(manifest.permissions).toEqual(['storage', 'sidePanel', 'contextMenus', 'scripting']);
     expect(manifest.optional_host_permissions).toEqual(['https://*/*', 'http://*/*']);
-    expect(manifest.host_permissions).toEqual(['https://www.etsy.com/your/shops/me/tools/listings/*']);
+    expect(manifest.content_scripts).toBeUndefined();
+    expect(manifest.host_permissions).toEqual([
+      'https://www.etsy.com/your/shops/me/tools/listings/*',
+      'https://www.etsy.com/your/shops/me/listing-editor/*',
+    ]);
     const all = [...manifest.permissions, ...manifest.host_permissions, ...manifest.optional_host_permissions];
     for (const forbidden of ['tabs', '<all_urls>', 'history', 'cookies']) expect(all).not.toContain(forbidden);
   });
