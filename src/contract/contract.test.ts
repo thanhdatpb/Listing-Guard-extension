@@ -29,12 +29,6 @@ for (const file of ['../shared/api-types.ts', '../adapters/marketplace-adapter.t
 const api = (name: string, options?: Parameters<typeof openApiContract>[2]) => openApiContract(spec, name, options);
 const doc = (heading: string) => docTableContract(inputSchemaText, heading);
 
-/**
- * The snapshot points `TrademarkCheckResult.findings` at `FindingView`, which is wrong: its own examples and the
- * integration guide show `TrademarkFindingView`. See docs/contract/README.md.
- */
-const trademarkItemsOverride = { findings: 'TrademarkFindingView' };
-
 const expectations: Expectation[] = [
   { tsName: 'UsageResponse', contract: api('Usage'), direction: 'response', unmodelled: [] },
   {
@@ -69,20 +63,36 @@ const expectations: Expectation[] = [
   },
   {
     tsName: 'TrademarkCheckResult',
-    contract: api('TrademarkCheckResult', { itemsRef: trademarkItemsOverride }),
+    contract: api('TrademarkCheckResult'),
     direction: 'response',
     unmodelled: [
       'analysisVersion', 'cached', 'catalogVersion', 'createdAt', 'expiresAt', 'failedRuleIds', 'marketplace', 'rulesetVersion',
+      'dataVersions', 'productType', 'skippedRuleIds', 'watchlist',
     ],
-    itemRefs: { TrademarkFinding: 'TrademarkFindingView' },
+    itemRefs: { TrademarkFinding: 'TrademarkCheckFindingView' },
   },
   {
     tsName: 'TrademarkFinding',
-    contract: api('TrademarkFindingView'),
+    contract: api('TrademarkCheckFindingView'),
+    itemRefs: { SourceLink: 'SourceLinkView' },
     direction: 'response',
     unmodelled: [
-      'end', 'insideColorPhrase', 'label', 'mark', 'matchType', 'otherRuleIds', 'ruleId', 'score', 'sourceIds', 'start',
+      'end', 'insideColorPhrase', 'otherRuleIds', 'ruleId', 'score', 'sourceIds', 'start', 'source',
+      'floorReason', 'ownerCountSameMark', 'proposedRiskLevel', 'reasons', 'riskAdjustments', 'riskScore',
+      'tsdrStatuses', 'watchlistEntry',
     ],
+  },
+  {
+    tsName: 'SourceLink', contract: api('SourceLinkView'), direction: 'response', unmodelled: [],
+  },
+  {
+    tsName: 'TrademarkCheckRequest',
+    contract: api('TrademarkCheckRequest', { enumFromDescription: ['marketplace'] }),
+    direction: 'request',
+    unmodelled: [],
+  },
+  {
+    tsName: 'TrademarkFeedback', contract: api('FeedbackRequest'), direction: 'request', unmodelled: ['note'],
   },
   {
     tsName: 'ListingCheckRequest',
@@ -133,7 +143,7 @@ const sha256 = (text: string): string => createHash('sha256').update(lf(text)).d
 describe('API contract snapshot', () => {
   it('is the unmodified copy recorded in docs/contract/README.md', () => {
     const readme = read('../../docs/contract/README.md');
-    expect(readme).toContain('b6a698cfe562a47aad8596086a5aec7240e536fc');
+    expect(readme).toContain('c07b1e87b6bd00095d889137edd942073a73cc30');
     expect(readme).toContain(`${sha256(openApiText)}  openapi.snapshot.json`);
     expect(readme).toContain(`${sha256(inputSchemaText)}  input-schema.snapshot.md`);
   });
@@ -145,7 +155,7 @@ describe('API contract snapshot', () => {
   }
 
   it('has an expectation for every interface reachable from the API types', () => {
-    const roots = ['UsageResponse', 'RulesCheckResult', 'RulesetLimitsResult', 'TrademarkCheckResult', 'ListingCheckRequest'];
+    const roots = ['UsageResponse', 'RulesCheckResult', 'RulesetLimitsResult', 'TrademarkCheckResult', 'ListingCheckRequest', 'TrademarkCheckRequest', 'TrademarkFeedback'];
     const covered = new Set([...expectations.map((item) => item.tsName), ...comparedElsewhere]);
     const missing = [...reachableInterfaces(registry, roots)].filter((name) => !covered.has(name));
     expect(missing).toEqual([]);
@@ -165,13 +175,7 @@ describe('API contract snapshot', () => {
     expect(DEFAULT_TSV_COLUMN_MAPPING.AMAZON.every((field) => doc('Amazon (`AMAZON`)').fields.has(field))).toBe(true);
   });
 
-  it('still carries the known TrademarkCheckResult.findings discrepancy, and its examples hold what the extension reads', () => {
-    const schemas = spec.components.schemas as Record<string, { properties: Record<string, { items?: { $ref?: string } }> }>;
-    // TODO: remove trademarkItemsOverride and this assertion once the Listing Guard API repository fixes the $ref of
-    // TrademarkCheckResult.findings (it should point at TrademarkFindingView). This assertion fails when the snapshot
-    // is updated to a commit that has the fix, which is the reminder to do so.
-    expect(schemas.TrademarkCheckResult.properties.findings.items?.$ref).toBe('#/components/schemas/FindingView');
-
+  it('models the fields present in trademark response examples', () => {
     const examples = spec.paths['/api/v1/trademark-checks'].post?.responses['200'].content?.['application/json'].examples ?? {};
     const findings = Object.values(examples).flatMap((example) => example.value.findings ?? []);
     expect(findings.length).toBeGreaterThan(0);

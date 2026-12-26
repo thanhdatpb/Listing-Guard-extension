@@ -111,13 +111,15 @@ async function handleMessage(message: ExtensionMessage): Promise<ExtensionMessag
   }
 
   if (message.type === 'CHECK_LISTING') {
-    const rules = await apiClient.checkRules(settings, message.request);
-    const [limitsResult, trademarkResult] = await Promise.allSettled([
+    const { marketplace, listing } = message.request;
+    const [rulesResult, limitsResult, trademarkResult] = await Promise.allSettled([
+      apiClient.checkRules(settings, { marketplace, listing }),
       apiClient.getRulesetLimits(settings, message.request.marketplace),
       apiClient.checkTrademark(settings, message.request),
     ]);
     const bundle: import('../shared/api-types').CheckBundleResult = {
-      rules,
+      rules: rulesResult.status === 'fulfilled' ? rulesResult.value : null,
+      ...(rulesResult.status === 'rejected' ? { rulesMessage: getErrorMessage(rulesResult.reason) } : {}),
       limits: limitsResult.status === 'fulfilled' ? limitsResult.value.limits : [],
       trademark: trademarkResult.status === 'fulfilled' ? trademarkResult.value : null,
       trademarkState: trademarkResult.status === 'fulfilled' ? 'complete'
@@ -130,6 +132,14 @@ async function handleMessage(message: ExtensionMessage): Promise<ExtensionMessag
     return { ok: true, data: bundle };
   }
 
+  if (message.type === 'TRADEMARK_FEEDBACK') {
+    if (!message.checkId || !Number.isSafeInteger(message.findingIndex) || message.findingIndex < 0) {
+      return { ok: false, error: { message: 'Cảnh báo cần báo nhầm không hợp lệ.' } };
+    }
+    await apiClient.reportTrademarkFinding(settings, message.checkId, message.findingIndex);
+    return { ok: true, data: null };
+  }
+
   const connection = await apiClient.checkConnection(settings);
   return { ok: true, data: connection };
 }
@@ -138,7 +148,7 @@ chrome.runtime.onMessage.addListener((message: unknown, sender, sendResponse) =>
   if (!isExtensionMessage(message)) {
     return false;
   }
-  const allowed = message.type === 'CHECK_LISTING'
+  const allowed = (message.type === 'CHECK_LISTING' || message.type === 'TRADEMARK_FEEDBACK')
     ? isSidePanelPage(sender)
     : message.type === 'GET_SETTINGS'
       ? isOptionsPage(sender) || isSidePanelPage(sender)

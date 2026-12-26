@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { buildLimitCounters, findingTarget, groupFindings, renderCheckResults } from './check-view';
-import type { CheckFinding, LimitView, RulesCheckResult } from '../shared/api-types';
+import type { CheckFinding, LimitView, RulesCheckResult, TrademarkFinding } from '../shared/api-types';
 
 const finding = (severity: CheckFinding['severity'], ruleId: string): CheckFinding => ({
   ruleId, source: 'RULE', severity, field: 'title', value: null, message: ruleId, suggestion: '', fix: null,
@@ -59,10 +59,10 @@ describe('side panel check view', () => {
       readiness: { score: null, ready: false, status: 'INCOMPLETE', version: 'v1' },
     };
     renderCheckResults(document.querySelector('#results')!, rules, {
-      checkId: 'mark-id', completeness: 'INCOMPLETE', riskLevel: 'UNKNOWN', disclaimer: 'Disclaimer', findings: [],
+      checkId: 'mark-id', catalogStatus: 'SERVED', completeness: 'INCOMPLETE', riskLevel: 'UNKNOWN', disclaimer: 'Disclaimer', findings: [],
     }, 'complete', {}, []);
-    expect(document.querySelector('.paired-status')?.textContent).toContain('UNKNOWN · INCOMPLETE');
-    expect(document.querySelector('.paired-status')?.textContent).toContain('Sẵn sàng: INCOMPLETE');
+    expect(document.querySelector('.paired-status')?.textContent).toContain('Nhãn hiệu · Chưa kiểm đủ');
+    expect(document.querySelector('.paired-status')?.textContent).toContain('Mức sẵn sàng · Chưa rõ');
     expect(document.querySelector('.trademark-section')?.textContent).toContain('Disclaimer');
   });
 
@@ -121,4 +121,52 @@ describe('side panel check view', () => {
     expect(document.querySelector('[data-action="apply-suggestion"]')).toBeNull();
     expect(document.querySelector('[data-action="copy-suggestion"]')?.textContent).toBe('Sao chép giá trị đề xuất');
   });
+});
+
+it('groups visible marks, preserves feedback indices and accepts only HTTPS source links', () => {
+  const root = document.createElement('div');
+  const row: TrademarkFinding = {
+    mark: 'Sample mark', snippet: 'matched text', message: 'Lý do', suggestion: '', risk: 'HIGH',
+    field: 'title', matchType: 'EXACT',
+    sourceLinks: [
+      { sourceId: '1', label: 'Nguồn', url: 'https://example.test/record' },
+      { sourceId: '2', label: 'Loại', url: 'http://example.test/record' },
+    ],
+  };
+  renderCheckResults(root, {
+    checkId: 'rules', status: 'COMPLETED', marketplace: 'ETSY', cached: false,
+    findings: [finding('INFO', 'info rule'), finding('WARNING', 'visible rule')], readiness: null,
+  }, {
+    checkId: 'marks', catalogStatus: 'SERVED', completeness: 'COMPLETE', disclaimer: 'Disclaimer',
+    riskLevel: 'HIGH', findings: [{ ...row, risk: 'LOW' }, row, row],
+  }, 'complete', { title: 'ab', description: 'abc' }, [
+    { field: 'title', kind: 'MAX_LENGTH', value: 1, unit: 'CODE_POINTS', sourceStatus: 'VERIFIED', enabled: true },
+    { field: 'description', kind: 'MAX_LENGTH', value: 10, unit: 'CODE_POINTS', sourceStatus: 'VERIFIED', enabled: true },
+  ]);
+  expect(root.firstElementChild?.textContent).toBe('Cần sửa ngay · 2 cần sửa · 1 nên xem · 2 tham khảo');
+  expect(root.querySelectorAll('.trademark-section h3')).toHaveLength(1);
+  expect([...root.querySelectorAll<HTMLButtonElement>('.trademark-section [data-finding-index]')]
+    .map((button) => button.dataset.findingIndex)).toEqual(['1', '2']);
+  expect(root.querySelector('a')?.outerHTML).toContain('target="_blank" rel="noopener"');
+  expect(root.querySelector('a[href^="http:"]')).toBeNull();
+  expect(root.querySelector('details')?.open).toBe(false);
+  expect(root.querySelector('details')?.textContent).toContain('info rule');
+  expect(root.querySelector('details:last-child')?.textContent).toContain('Mô tả · 3 / 10 ký tự');
+  expect(root.textContent).toContain('Tiêu đề · 2 / 1 ký tự · Vượt giới hạn');
+});
+
+it('shows a missing catalog, a failed request and a future enum as incomplete', () => {
+  const root = document.createElement('div');
+  renderCheckResults(root, null, {
+    checkId: 'marks', catalogStatus: 'NOT_CONFIGURED', completeness: 'INCOMPLETE', disclaimer: 'Disclaimer',
+    riskLevel: 'LOW', findings: [{
+      mark: null, snippet: 'text', message: 'Lý do', suggestion: '', risk: 'FUTURE' as TrademarkFinding['risk'],
+      field: 'title', matchType: 'EXACT', sourceLinks: [],
+    }],
+  }, 'complete', {}, [], {}, true, { rulesMessage: 'Lỗi quy tắc' });
+  expect(root.firstElementChild?.textContent).toMatch(/^Chưa kiểm đủ/u);
+  expect(root.textContent).toContain('chưa cấu hình');
+  expect(root.textContent).toContain('Chưa rõ');
+  expect(root.textContent).toContain('Lỗi quy tắc');
+  expect(root.querySelector('details')).toBeNull();
 });
